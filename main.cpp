@@ -6,21 +6,24 @@
 #include <unistd.h>
 #include <cerrno>
 #include "RawMode.h"
+#include "Die.h"
+#include "Editor.h"
 
 
+/*** DEFINES ***/
+#define CTRL_KEY(k)  ((k) & 0x1f)
+
+
+bool should_run = true;
 int main() {
     RawMode raw;
+    Editor editor;
 
-    std::cout << "press a key\r\n";
-    while (1) {
-      char c = '\0';
-      if (read(STDIN_FILENO, &c, 1) == -1 && errno != EAGAIN) die("read");
-      if (iscntrl(c)) {
-        std::cout << (int)c << "\r\n";
-      } else {
-        std::cout << (int)c << " ('" << c << "')\r\n";
+    std::cout << "press ctrl-q to quit\r\n" << std::flush;
+    while (should_run == true) {
+      if (editor.processKeypress()) {
+        should_run = false;
       }
-      if (c == 'q') break;
     }
 
     return 0;

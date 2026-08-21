@@ -1,12 +1,9 @@
 #include "RawMode.h"
+#include "Die.h"
 #include <unistd.h>
-#include <cstdlib>
-#include <iostream>
 
-void die(const char *s) {
-    std::cerr << "ERROR\r\n" << s;
-    exit(1);
-}
+// Definicion del miembro static: existe una sola, compartida por la clase.
+const RawMode *RawMode::active = nullptr;
 
 RawMode::RawMode() {
     if (tcgetattr(STDIN_FILENO, &orig) == -1) die("tcgetattr");
@@ -15,8 +12,16 @@ RawMode::RawMode() {
     raw.c_cc[VMIN] = 0;
     raw.c_cc[VTIME] = 1;
     if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) die("tcsetattr");
+    active = this;
 }
 
 RawMode::~RawMode() {
-    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig) == -1) die("tcsetattr");
+    restore();
+}
+
+void RawMode::restore() {
+    if (active == nullptr) return;
+    // Sin die() aqui: die() llama a restore() y se haria recursivo.
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &active->orig);
+    active = nullptr;
 }
