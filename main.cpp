@@ -16,15 +16,13 @@
 
 bool should_run = true;
 int main() {
-    RawMode raw;
-    Editor editor;
+  RawMode raw;
+  Editor editor;
 
-    std::cout << "press ctrl-q to quit\r\n" << std::flush;
-    while (should_run == true) {
-      if (editor.processKeypress()) {
-        should_run = false;
-      }
-    }
-
-    return 0;
+  std::cout << "press ctrl-q to quit\r\n" << std::flush;
+  while (should_run == true) {
+    editor.refreshScreen();
+    editor.processKeypress();
+  }
+  return 0;
 }

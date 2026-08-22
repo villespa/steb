@@ -2,10 +2,13 @@
 #include "RawMode.h"
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 
 void die(const char *s) {
-    // exit() no ejecuta destructores locales, hay que restaurar a mano.
-    RawMode::restore();
-    perror(s);
-    exit(1);
+  write(STDOUT_FILENO, "\x1b[2J", 4);
+  write(STDOUT_FILENO, "\x1b[H", 3);
+
+  RawMode::restore();
+  perror(s);
+  exit(1);
 }

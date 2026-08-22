@@ -2,7 +2,6 @@
 #include "Die.h"
 #include <unistd.h>
 
-// Definicion del miembro static: existe una sola, compartida por la clase.
 const RawMode *RawMode::active = nullptr;
 
 RawMode::RawMode() {
@@ -21,7 +20,6 @@ RawMode::~RawMode() {
 
 void RawMode::restore() {
     if (active == nullptr) return;
-    // Sin die() aqui: die() llama a restore() y se haria recursivo.
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &active->orig);
     active = nullptr;
 }

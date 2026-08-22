@@ -1,26 +1,181 @@
 #include "Die.h"
 #include "Editor.h"
+#include "RawMode.h"
 #include <unistd.h>
 #include <cerrno>
 #include <cstdlib>
+#include <cstdio>
+#include <cctype>
+#include <sys/ioctl.h>
+
+#define STEB_VERSION "0.0.1"
 
 #define CTRL_KEY(k)  ((k) & 0x1f)
+#define WRITE_SEQ(seq) write(STDOUT_FILENO, seq, sizeof(seq) - 1)
 
-char Editor::readKey() {
+enum Keys {
+  ARROW_LEFT = 1000,
+  ARROW_RIGHT,
+  ARROW_UP,
+  ARROW_DOWN
+};
+
+
+namespace {
+  constexpr const char CLEAR_LINE[] = "\x1b[K";
+  constexpr const char CLEAR_SCREEN[] = "\x1b[2J";
+  constexpr const char CURSOR_HOME[] = "\x1b[H";
+  constexpr const char EMPTY_LINE[] = "~";
+  constexpr const char CURSOR_TO_BOTTOM_RIGHT[] = "\x1b[999C\x1b[999B";
+  constexpr const char QUERY_CURSOR_POSITION[] = "\x1b[6n";
+  constexpr const char HIDE_CURSOR[] = "\x1b[?25l";
+  constexpr const char SHOW_CURSOR[] = "\x1b[?25h";
+}
+
+
+Editor::Editor() {
+  this -> cx = 0;
+  this -> cy = 0;
+  if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
+}
+
+int Editor::readKey() {
   int nread;
   char c;
   while ((nread = read(STDIN_FILENO, &c, 1)) != 1) {
     if (nread == -1 && errno != EAGAIN) die("read");
   }
-  return c;
+  if (c=='\x1b') {
+    char seq[3];
+
+    if (read(STDIN_FILENO, &seq[0], 1)!=1) return '\x1b';
+    if (read(STDIN_FILENO, &seq[1], 1)!=1) return '\x1b';
+    if (seq[0] == '[') {
+      switch (seq[1]) {
+        case 'A': return ARROW_UP;
+        case 'B': return ARROW_DOWN;
+        case 'C': return ARROW_RIGHT;
+        case 'D': return ARROW_LEFT;
+      }
+    }
+    return '\x1b';
+  } else {
+    return c;
+  }
+}
+
+int Editor::getWindowSize(int *rows, int *cols) {
+  struct winsize ws;
+
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || ws.ws_col == 0) {
+    if (WRITE_SEQ(CURSOR_TO_BOTTOM_RIGHT) != sizeof(CURSOR_TO_BOTTOM_RIGHT) - 1) return -1;
+    return getCursorPosition(rows, cols);
+  } else {
+    *cols = ws.ws_col;
+    *rows = ws.ws_row;
+    return 0;
+  }
+}
+
+int Editor::getCursorPosition(int *rows, int *cols) {
+  char buf[32];
+  unsigned int i = 0;
+  
+  if (WRITE_SEQ(QUERY_CURSOR_POSITION) != sizeof(QUERY_CURSOR_POSITION) - 1) return -1;
+  
+  while (i<sizeof(buf)-1) {
+    if (read(STDIN_FILENO, &buf[i], 1) != 1) break;
+    if (buf[i] == 'R') break;
+    i++;
+  }
+  buf[i] = '\0';
+  if (buf[0] != '\x1b' || buf[1] != '[') return -1;
+  if (sscanf(&buf[2], "%d;%d", rows, cols) != 2) return -1;
+  return 0;
 }
 
 /*** INPUT ***/
-bool Editor::processKeypress() {
-  char c = readKey();
+void Editor::processKeypress() {
+  int c = readKey();
   switch (c) {
     case CTRL_KEY('q'):
-      return true;
+      WRITE_SEQ(CLEAR_SCREEN);
+      WRITE_SEQ(CURSOR_HOME);
+      RawMode::restore();
+      exit(0);
+      break;
+    case ARROW_UP: case ARROW_DOWN: case ARROW_LEFT: case ARROW_RIGHT:
+      moveCursor(c);
+      break;
   }
-  return false;
+}
+
+void Editor::moveCursor(int key) {
+  switch (key) {
+    case ARROW_LEFT:
+      if (cx != 0) {
+        cx--;
+      }
+      break;
+    case ARROW_RIGHT:
+      if (cx != screencols - 1) {
+        cx++;
+      }
+      break;
+    case ARROW_UP:
+      if (cy != 0) {
+        cy--;
+      }
+      break;
+    case ARROW_DOWN:
+      if (cy != screenrows - 1) {
+        cy++;
+      }
+      break;
+  }
+}
+
+/*** OUTPUT ***/
+
+void Editor::drawRows(std::string &buf) {
+  int y;
+  for (y = 0; y < screenrows; y++) {
+    if (y==this->screenrows / 3) {
+      char welcome[80];
+      int welcomelen = snprintf(welcome, sizeof(welcome),
+        "steb editor | version %s", STEB_VERSION);
+      if (welcomelen > this->screencols) welcomelen=this->screencols;
+      int padding = (this->screencols - welcomelen) / 2;
+      if (padding) {
+        buf += EMPTY_LINE;
+        padding--;
+      }
+      while (padding--) buf += ' ';
+      buf.append(welcome, welcomelen);
+    } else {
+      buf += EMPTY_LINE;
+    }
+
+    buf += CLEAR_LINE;
+
+    if (y < screenrows - 1) {
+      buf += "\r\n";
+    }
+  }
+}
+
+void Editor::refreshScreen() {
+  std::string buf;
+  buf += HIDE_CURSOR;
+  buf += CURSOR_HOME;
+
+  drawRows(buf);
+
+  char cursorPos[32];
+  snprintf(cursorPos, sizeof(cursorPos), "\x1b[%d;%dH", cy + 1, cx + 1);
+  buf += cursorPos;
+
+  buf += SHOW_CURSOR;
+
+  write(STDOUT_FILENO, buf.data(), buf.size());
 }
