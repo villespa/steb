@@ -17,7 +17,12 @@ enum Keys {
   ARROW_LEFT = 1000,
   ARROW_RIGHT,
   ARROW_UP,
-  ARROW_DOWN
+  ARROW_DOWN,
+  PAGE_UP,
+  PAGE_DOWN,
+  HOME_KEY,
+  END_KEY,
+  DEL_KEY
 };
 
 
@@ -51,11 +56,33 @@ int Editor::readKey() {
     if (read(STDIN_FILENO, &seq[0], 1)!=1) return '\x1b';
     if (read(STDIN_FILENO, &seq[1], 1)!=1) return '\x1b';
     if (seq[0] == '[') {
+      if (seq[1] >= '0' && seq[1] <= '9') {
+        if (read(STDIN_FILENO, &seq[2], 1) != 1) return '\x1b';
+        if (seq[2] == '~') {
+          switch (seq[1]) {
+            case '1': return HOME_KEY;
+            case '4': return END_KEY;
+            case '3': return DEL_KEY;
+            case '5': return PAGE_UP;
+            case '6': return PAGE_DOWN;
+            case '7': return HOME_KEY;
+            case '8': return END_KEY;
+          }
+        }
+      } else {
+        switch (seq[1]) {
+          case 'A': return ARROW_UP;
+          case 'B': return ARROW_DOWN;
+          case 'C': return ARROW_RIGHT;
+          case 'D': return ARROW_LEFT;
+          case 'H': return HOME_KEY;
+          case 'F': return END_KEY;
+        }
+      }
+    } else if (seq[0] == 'O') {
       switch (seq[1]) {
-        case 'A': return ARROW_UP;
-        case 'B': return ARROW_DOWN;
-        case 'C': return ARROW_RIGHT;
-        case 'D': return ARROW_LEFT;
+        case 'H': return HOME_KEY;
+        case 'F': return END_KEY;
       }
     }
     return '\x1b';
@@ -105,6 +132,7 @@ void Editor::processKeypress() {
       exit(0);
       break;
     case ARROW_UP: case ARROW_DOWN: case ARROW_LEFT: case ARROW_RIGHT:
+    case PAGE_UP: case PAGE_DOWN: case HOME_KEY: case END_KEY:
       moveCursor(c);
       break;
   }
@@ -131,6 +159,21 @@ void Editor::moveCursor(int key) {
       if (cy != screenrows - 1) {
         cy++;
       }
+      break;
+
+    case PAGE_UP:
+    case PAGE_DOWN:
+      {
+        int times = screenrows;
+        while (times--)
+          moveCursor(key == PAGE_UP ? ARROW_UP : ARROW_DOWN);
+      }
+      break;
+    case HOME_KEY:
+      cx=0;
+      break;
+    case END_KEY:
+      cx = screencols-1;
       break;
   }
 }
