@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 
 class Editor {
 public:
@@ -8,6 +9,7 @@ public:
     void processKeypress();
     void refreshScreen();
     void moveCursor(char key);
+    void openFile(std::string filename);
 
 private:
     void drawRows(std::string &buf);
@@ -18,4 +20,5 @@ private:
     int screenrows;
     int screencols;
     int cx, cy;
+    std::vector<std::string> rows;
 };

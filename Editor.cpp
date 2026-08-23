@@ -6,7 +6,10 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cctype>
+#include <string>
+#include <fstream>
 #include <sys/ioctl.h>
+#include <sys/types.h>
 
 #define STEB_VERSION "0.0.1"
 
@@ -39,8 +42,9 @@ namespace {
 
 
 Editor::Editor() {
-  this -> cx = 0;
-  this -> cy = 0;
+  cx = 0;
+  cy = 0;
+
   if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
 }
 
@@ -183,21 +187,29 @@ void Editor::moveCursor(int key) {
 void Editor::drawRows(std::string &buf) {
   int y;
   for (y = 0; y < screenrows; y++) {
-    if (y==this->screenrows / 3) {
-      char welcome[80];
-      int welcomelen = snprintf(welcome, sizeof(welcome),
-        "steb editor | version %s", STEB_VERSION);
-      if (welcomelen > this->screencols) welcomelen=this->screencols;
-      int padding = (this->screencols - welcomelen) / 2;
-      if (padding) {
+    if (y >= (int)rows.size()) {
+      if (y==this->screenrows / 3) {
+        char welcome[80];
+        int welcomelen = snprintf(welcome, sizeof(welcome),
+          "steb editor | version %s", STEB_VERSION);
+        if (welcomelen > this->screencols) welcomelen=this->screencols;
+        int padding = (this->screencols - welcomelen) / 2;
+        if (padding) {
+          buf += EMPTY_LINE;
+          padding--;
+        }
+        while (padding--) buf += ' ';
+        buf.append(welcome, welcomelen);
+      } else {
         buf += EMPTY_LINE;
-        padding--;
       }
-      while (padding--) buf += ' ';
-      buf.append(welcome, welcomelen);
     } else {
-      buf += EMPTY_LINE;
+      int len = rows[y].size();
+      if (len > screencols) len = screencols;
+      buf.append(rows[y], 0, len);
     }
+
+
 
     buf += CLEAR_LINE;
 
@@ -221,4 +233,17 @@ void Editor::refreshScreen() {
   buf += SHOW_CURSOR;
 
   write(STDOUT_FILENO, buf.data(), buf.size());
+}
+
+/*** FILE I/O ***/
+void Editor::openFile(std::string filename) {
+  std::fstream file(filename);
+  if (!file.is_open()) die("fopen");
+
+  std::string line;
+  while (std::getline(file, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    rows.push_back(line);
+  }
+  file.close();
 }

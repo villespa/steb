@@ -15,9 +15,12 @@
 
 
 bool should_run = true;
-int main() {
+int main(int argc, char *argv[]) {
   RawMode raw;
   Editor editor;
+  if (argc >= 2) {
+    editor.openFile(argv[1]);
+  }
 
   std::cout << "press ctrl-q to quit\r\n" << std::flush;
   while (should_run == true) {
