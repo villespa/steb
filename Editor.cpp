@@ -1,3 +1,6 @@
+#define _DEFAULT_SOURCE
+#define _BSD_SOURCE
+
 #include "Die.h"
 #include "Editor.h"
 #include "RawMode.h"
@@ -44,8 +47,20 @@ namespace {
 Editor::Editor() {
   cx = 0;
   cy = 0;
-
+  rowoff = 0;
+  coloff = 0;
   if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
+}
+
+void Editor::scroll() {
+  rowoff = cy - screenrows / 2;
+  if (rowoff < 0) rowoff = 0;
+  int maxoff = (int)rows.size() - screenrows;
+  if (maxoff < 0) maxoff = 0;
+  if (rowoff > maxoff) rowoff = maxoff;
+  
+  if (cx<coloff) coloff = cx;
+  if (cx >= coloff + screencols) coloff = cx - screencols + 1;
 }
 
 int Editor::readKey() {
@@ -147,11 +162,17 @@ void Editor::moveCursor(int key) {
     case ARROW_LEFT:
       if (cx != 0) {
         cx--;
+      } else if (cy > 0) {
+        cy--;
+        cx = rows[cy].chars.size();
       }
       break;
     case ARROW_RIGHT:
-      if (cx != screencols - 1) {
+      if (cy < (int)rows.size() && cx < (int)rows[cy].chars.size()) {
         cx++;
+      } else if (cy < (int)rows.size()) {
+        cy++;
+        cx = 0;
       }
       break;
     case ARROW_UP:
@@ -160,7 +181,7 @@ void Editor::moveCursor(int key) {
       }
       break;
     case ARROW_DOWN:
-      if (cy != screenrows - 1) {
+      if (cy < static_cast<int>(rows.size())) {
         cy++;
       }
       break;
@@ -180,6 +201,10 @@ void Editor::moveCursor(int key) {
       cx = screencols-1;
       break;
   }
+
+  if (cx > static_cast<int>(rows[cy].chars.size())) {
+    cx = static_cast<int>(rows[cy].chars.size());
+  }
 }
 
 /*** OUTPUT ***/
@@ -187,8 +212,9 @@ void Editor::moveCursor(int key) {
 void Editor::drawRows(std::string &buf) {
   int y;
   for (y = 0; y < screenrows; y++) {
-    if (y >= (int)rows.size()) {
-      if (y==this->screenrows / 3) {
+    int filerow = y + rowoff;
+    if (filerow >= (int)rows.size()) {
+      if (rows.size() == 0 && y==screenrows / 3) {
         char welcome[80];
         int welcomelen = snprintf(welcome, sizeof(welcome),
           "steb editor | version %s", STEB_VERSION);
@@ -204,15 +230,14 @@ void Editor::drawRows(std::string &buf) {
         buf += EMPTY_LINE;
       }
     } else {
-      int len = rows[y].size();
+      int len = rows[filerow].chars.size() - coloff;
+      if (len < 0) len = 0;
       if (len > screencols) len = screencols;
-      buf.append(rows[y], 0, len);
+      if (len > 0) {
+        buf.append(rows[filerow].chars, coloff, len);
+      }
     }
-
-
-
     buf += CLEAR_LINE;
-
     if (y < screenrows - 1) {
       buf += "\r\n";
     }
@@ -220,6 +245,8 @@ void Editor::drawRows(std::string &buf) {
 }
 
 void Editor::refreshScreen() {
+  scroll();
+
   std::string buf;
   buf += HIDE_CURSOR;
   buf += CURSOR_HOME;
@@ -227,7 +254,9 @@ void Editor::refreshScreen() {
   drawRows(buf);
 
   char cursorPos[32];
-  snprintf(cursorPos, sizeof(cursorPos), "\x1b[%d;%dH", cy + 1, cx + 1);
+  snprintf(cursorPos, sizeof(cursorPos), "\x1b[%d;%dH", 
+                                        cy - rowoff + 1, 
+                                        cx - coloff + 1);
   buf += cursorPos;
 
   buf += SHOW_CURSOR;
@@ -243,7 +272,7 @@ void Editor::openFile(std::string filename) {
   std::string line;
   while (std::getline(file, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
-    rows.push_back(line);
+    rows.push_back(Row{line, ""});
   }
   file.close();
 }
