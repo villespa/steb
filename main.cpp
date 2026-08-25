@@ -22,7 +22,7 @@ int main(int argc, char *argv[]) {
     editor.openFile(argv[1]);
   }
 
-  std::cout << "press ctrl-q to quit\r\n" << std::flush;
+  editor.setStatusMessage("HELP: Ctrl-Q = quit");
   while (should_run == true) {
     editor.refreshScreen();
     editor.processKeypress();

@@ -6,15 +6,18 @@
 #include "RawMode.h"
 #include <unistd.h>
 #include <cerrno>
+#include <cstdarg>
 #include <cstdlib>
 #include <cstdio>
 #include <cctype>
+#include <ctime>
 #include <string>
 #include <fstream>
 #include <sys/ioctl.h>
 #include <sys/types.h>
 
 #define STEB_VERSION "0.0.1"
+#define TAB_STOP 2
 
 #define CTRL_KEY(k)  ((k) & 0x1f)
 #define WRITE_SEQ(seq) write(STDOUT_FILENO, seq, sizeof(seq) - 1)
@@ -43,24 +46,36 @@ namespace {
   constexpr const char SHOW_CURSOR[] = "\x1b[?25h";
 }
 
+/*** TERMINAL ***/
 
-Editor::Editor() {
-  cx = 0;
-  cy = 0;
-  rowoff = 0;
-  coloff = 0;
-  if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
+int Editor::getWindowSize(int *rows, int *cols) {
+  struct winsize ws;
+
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || ws.ws_col == 0) {
+    if (WRITE_SEQ(CURSOR_TO_BOTTOM_RIGHT) != sizeof(CURSOR_TO_BOTTOM_RIGHT) - 1) return -1;
+    return getCursorPosition(rows, cols);
+  } else {
+    *cols = ws.ws_col;
+    *rows = ws.ws_row;
+    return 0;
+  }
 }
 
-void Editor::scroll() {
-  rowoff = cy - screenrows / 2;
-  if (rowoff < 0) rowoff = 0;
-  int maxoff = (int)rows.size() - screenrows;
-  if (maxoff < 0) maxoff = 0;
-  if (rowoff > maxoff) rowoff = maxoff;
-  
-  if (cx<coloff) coloff = cx;
-  if (cx >= coloff + screencols) coloff = cx - screencols + 1;
+int Editor::getCursorPosition(int *rows, int *cols) {
+  char buf[32];
+  unsigned int i = 0;
+
+  if (WRITE_SEQ(QUERY_CURSOR_POSITION) != sizeof(QUERY_CURSOR_POSITION) - 1) return -1;
+
+  while (i<sizeof(buf)-1) {
+    if (read(STDIN_FILENO, &buf[i], 1) != 1) break;
+    if (buf[i] == 'R') break;
+    i++;
+  }
+  buf[i] = '\0';
+  if (buf[0] != '\x1b' || buf[1] != '[') return -1;
+  if (sscanf(&buf[2], "%d;%d", rows, cols) != 2) return -1;
+  return 0;
 }
 
 int Editor::readKey() {
@@ -110,52 +125,55 @@ int Editor::readKey() {
   }
 }
 
-int Editor::getWindowSize(int *rows, int *cols) {
-  struct winsize ws;
+/*** ROW OPERATIONS ***/
 
-  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || ws.ws_col == 0) {
-    if (WRITE_SEQ(CURSOR_TO_BOTTOM_RIGHT) != sizeof(CURSOR_TO_BOTTOM_RIGHT) - 1) return -1;
-    return getCursorPosition(rows, cols);
-  } else {
-    *cols = ws.ws_col;
-    *rows = ws.ws_row;
-    return 0;
+int Editor::rowCxToRx(Row &row, int cx) {
+  int rx = 0;
+  int j;
+  for (j=0; j<cx; j++) {
+    if (row.chars[j] == '\t') {
+      rx += (TAB_STOP - 1) - (rx % TAB_STOP);
+    }
+    rx++;
+  }
+  return rx;
+}
+
+void Editor::updateRow(Row &row) {
+  row.render = "";
+  int idx = 0;
+  for (int j = 0; j < (int)row.chars.size(); j++) {
+    if (row.chars[j] == '\t') {
+      row.render += ' ';
+      idx++;
+      while (idx % TAB_STOP != 0) {
+        row.render += ' ';
+        idx++;
+      }
+    } else {
+      row.render += row.chars[j];
+      idx++;
+    }
   }
 }
 
-int Editor::getCursorPosition(int *rows, int *cols) {
-  char buf[32];
-  unsigned int i = 0;
-  
-  if (WRITE_SEQ(QUERY_CURSOR_POSITION) != sizeof(QUERY_CURSOR_POSITION) - 1) return -1;
-  
-  while (i<sizeof(buf)-1) {
-    if (read(STDIN_FILENO, &buf[i], 1) != 1) break;
-    if (buf[i] == 'R') break;
-    i++;
+/*** FILE I/O ***/
+
+void Editor::openFile(std::string filename) {
+  this->filename = filename;
+
+  std::fstream file(filename);
+  if (!file.is_open()) die("fopen");
+
+  std::string line;
+  while (std::getline(file, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    rows.push_back(Row{line, ""});
   }
-  buf[i] = '\0';
-  if (buf[0] != '\x1b' || buf[1] != '[') return -1;
-  if (sscanf(&buf[2], "%d;%d", rows, cols) != 2) return -1;
-  return 0;
+  file.close();
 }
 
 /*** INPUT ***/
-void Editor::processKeypress() {
-  int c = readKey();
-  switch (c) {
-    case CTRL_KEY('q'):
-      WRITE_SEQ(CLEAR_SCREEN);
-      WRITE_SEQ(CURSOR_HOME);
-      RawMode::restore();
-      exit(0);
-      break;
-    case ARROW_UP: case ARROW_DOWN: case ARROW_LEFT: case ARROW_RIGHT:
-    case PAGE_UP: case PAGE_DOWN: case HOME_KEY: case END_KEY:
-      moveCursor(c);
-      break;
-  }
-}
 
 void Editor::moveCursor(int key) {
   switch (key) {
@@ -189,25 +207,74 @@ void Editor::moveCursor(int key) {
     case PAGE_UP:
     case PAGE_DOWN:
       {
+        if (key == PAGE_UP) {
+          cy = rowoff;
+        } else if (key == PAGE_DOWN) {
+          cy = rowoff + screenrows - 1;
+          if (cy > static_cast<int>(rows.size())) cy = static_cast<int>(rows.size());
+        }
+
+        int arrow = ARROW_DOWN;
+        if (key == PAGE_UP) arrow = ARROW_UP;
         int times = screenrows;
-        while (times--)
-          moveCursor(key == PAGE_UP ? ARROW_UP : ARROW_DOWN);
+        while (times--) {
+          moveCursor(arrow);
+        }
       }
       break;
+
     case HOME_KEY:
       cx=0;
       break;
     case END_KEY:
-      cx = screencols-1;
+      if (cy < static_cast<int>(rows.size())) {
+        cx = static_cast<int>(rows[cy].chars.size());
+      }
       break;
   }
 
-  if (cx > static_cast<int>(rows[cy].chars.size())) {
-    cx = static_cast<int>(rows[cy].chars.size());
+  int rowlen = 0;
+  if (cy < static_cast<int>(rows.size())) {
+    rowlen = static_cast<int>(rows[cy].chars.size());
+  }
+  if (cx > rowlen) {
+    cx = rowlen;
+  }
+}
+
+void Editor::processKeypress() {
+  int c = readKey();
+  switch (c) {
+    case CTRL_KEY('q'):
+      WRITE_SEQ(CLEAR_SCREEN);
+      WRITE_SEQ(CURSOR_HOME);
+      RawMode::restore();
+      exit(0);
+      break;
+    case ARROW_UP: case ARROW_DOWN: case ARROW_LEFT: case ARROW_RIGHT:
+    case PAGE_UP: case PAGE_DOWN: case HOME_KEY: case END_KEY:
+      moveCursor(c);
+      break;
   }
 }
 
 /*** OUTPUT ***/
+
+void Editor::scroll() {
+  rx = 0;
+  if (cy < static_cast<int>(rows.size())) {
+    rx = rowCxToRx(rows[cy], cx);
+  }
+
+  rowoff = cy - screenrows / 2;
+  if (rowoff < 0) rowoff = 0;
+  int maxoff = (int)rows.size() - screenrows;
+  if (maxoff < 0) maxoff = 0;
+  if (rowoff > maxoff) rowoff = maxoff;
+
+  if (rx<coloff) coloff = rx;
+  if (rx >= coloff + screencols) coloff = rx - screencols + 1;
+}
 
 void Editor::drawRows(std::string &buf) {
   int y;
@@ -238,10 +305,49 @@ void Editor::drawRows(std::string &buf) {
       }
     }
     buf += CLEAR_LINE;
-    if (y < screenrows - 1) {
-      buf += "\r\n";
+    buf += "\r\n";
+
+  }
+}
+
+void Editor::drawStatusBar(std::string &buf) {
+  buf += "\x1b[7m";
+  char status[80], rstatus[80];
+  int len = snprintf(status, sizeof(status), "%.20s - %d lines",
+      filename.empty() ? "[No Name]" : filename.c_str(), (int)rows.size());
+  int rlen = snprintf(rstatus, sizeof(rstatus), "%d/%d",
+      cy + 1, (int)rows.size());
+  if (len > screencols) len = screencols;
+  buf.append(status, len);
+  while (len<screencols) {
+    if (screencols - len == rlen) {
+      buf += rstatus;
+      break;
+    } else {
+      buf += " ";
+      len++;
     }
   }
+  buf += "\x1b[m";
+  buf += "\r\n";
+}
+
+void Editor::setStatusMessage(const char *fmt, ...) {
+  char msg[80];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(msg, sizeof(msg), fmt, ap);
+  va_end(ap);
+  statusmsg = msg;
+  statusmsg_time = time(NULL);
+}
+
+void Editor::drawMessageBar(std::string &buf) {
+  buf += "\x1b[K";
+  int msglen = static_cast<int>(statusmsg.size());
+  if (msglen > screencols) msglen = screencols;
+  if (msglen && time(NULL) - statusmsg_time < 5)
+    buf.append(statusmsg, 0, msglen);
 }
 
 void Editor::refreshScreen() {
@@ -252,11 +358,13 @@ void Editor::refreshScreen() {
   buf += CURSOR_HOME;
 
   drawRows(buf);
+  drawStatusBar(buf);
+  drawMessageBar(buf);
 
   char cursorPos[32];
-  snprintf(cursorPos, sizeof(cursorPos), "\x1b[%d;%dH", 
-                                        cy - rowoff + 1, 
-                                        cx - coloff + 1);
+  snprintf(cursorPos, sizeof(cursorPos), "\x1b[%d;%dH",
+                                        cy - rowoff + 1,
+                                        rx - coloff + 1);
   buf += cursorPos;
 
   buf += SHOW_CURSOR;
@@ -264,15 +372,17 @@ void Editor::refreshScreen() {
   write(STDOUT_FILENO, buf.data(), buf.size());
 }
 
-/*** FILE I/O ***/
-void Editor::openFile(std::string filename) {
-  std::fstream file(filename);
-  if (!file.is_open()) die("fopen");
+/*** INIT ***/
 
-  std::string line;
-  while (std::getline(file, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    rows.push_back(Row{line, ""});
-  }
-  file.close();
+Editor::Editor() {
+  cx = 0;
+  cy = 0;
+  rowoff = 0;
+  coloff = 0;
+  rx = 0;
+  filename = "";
+  statusmsg = "\0";
+  statusmsg_time = 0;
+  if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
+  screenrows -= 2;
 }
