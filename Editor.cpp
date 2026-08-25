@@ -15,6 +15,7 @@
 #include <fstream>
 #include <sys/ioctl.h>
 #include <sys/types.h>
+#include <system_error>
 
 #define STEB_VERSION "0.0.1"
 #define TAB_STOP 2
@@ -23,6 +24,7 @@
 #define WRITE_SEQ(seq) write(STDOUT_FILENO, seq, sizeof(seq) - 1)
 
 enum Keys {
+  BACKSPACE = 127,
   ARROW_LEFT = 1000,
   ARROW_RIGHT,
   ARROW_UP,
@@ -157,13 +159,42 @@ void Editor::updateRow(Row &row) {
   }
 }
 
+void Editor::appendRow(std::string s, int len) {
+  rows.push_back(Row{s.substr(0, len), ""});
+  updateRow(rows.back());
+}
+
+void Editor::rowInsertChar(Row &row, int at, int c) {
+  if (at < 0 || at > (int)row.chars.size()) at = (int)row.chars.size();
+  row.chars.insert(row.chars.begin() + at, (char)c);
+  updateRow(row);
+}
+
+/*** EDITOR OPERATIONS ***/
+
+void Editor::insertChar(int c) {
+  if (cy == (int)rows.size()) {
+    appendRow("", 0);
+  }
+  rowInsertChar(rows[cy], cx, c);
+  cx++;
+}
+
 /*** FILE I/O ***/
+
+std::string Editor::rowsToString() {
+  std::string buf;
+  for (Row &row : rows) {
+    buf += row.chars;
+    buf += '\n';
+  }
+  return buf;
+}
 
 void Editor::openFile(std::string filename) {
   this->filename = filename;
 
-  std::fstream file(filename);
-  if (!file.is_open()) die("fopen");
+  std::ifstream file(filename);
 
   std::string line;
   while (std::getline(file, line)) {
@@ -171,6 +202,22 @@ void Editor::openFile(std::string filename) {
     rows.push_back(Row{line, ""});
   }
   file.close();
+}
+
+void Editor::save() {
+  if (filename.empty()) return;
+  std::string buf = rowsToString();
+
+  std::ofstream file(filename, std::ios::trunc);
+  if (file.is_open()) {
+    file << buf;
+    if (file) {
+      setStatusMessage("%d bytes written to disk", (int)buf.size());
+      return;
+    }
+  }
+  std::string msg = std::system_category().message(errno);
+  setStatusMessage("Can't save! I/O error: %s", msg.c_str());
 }
 
 /*** INPUT ***/
@@ -245,6 +292,15 @@ void Editor::moveCursor(int key) {
 void Editor::processKeypress() {
   int c = readKey();
   switch (c) {
+    case '\r':
+      // todo
+      break;
+    case BACKSPACE:
+    case CTRL_KEY('h'):
+    case DEL_KEY:
+      /* TODO */
+      break;
+
     case CTRL_KEY('q'):
       WRITE_SEQ(CLEAR_SCREEN);
       WRITE_SEQ(CURSOR_HOME);
@@ -254,6 +310,15 @@ void Editor::processKeypress() {
     case ARROW_UP: case ARROW_DOWN: case ARROW_LEFT: case ARROW_RIGHT:
     case PAGE_UP: case PAGE_DOWN: case HOME_KEY: case END_KEY:
       moveCursor(c);
+      break;
+    case CTRL_KEY('l'):
+    case '\x1b':
+      break;
+    case CTRL_KEY('s'):
+      save();
+      break;
+    default:
+      insertChar(c);
       break;
   }
 }

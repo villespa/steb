@@ -10,6 +10,7 @@ public:
     void processKeypress();
     void refreshScreen();
     void openFile(std::string filename);
+    void save();
     void scroll();
     void setStatusMessage(const char *fmt, ...);
 
@@ -23,7 +24,11 @@ private:
     int getCursorPosition(int *rows, int *cols);
     void updateRow(Row &row);
     int rowCxToRx(Row &row, int cx);
+    void rowInsertChar(Row &row, int at, int c);
     void moveCursor(int key);
+    void appendRow(std::string s, int len);
+    std::string rowsToString();
+    void insertChar(int c);
     void drawRows(std::string &buf);
     void drawStatusBar(std::string &buf);
     void drawMessageBar(std::string &buf);
