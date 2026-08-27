@@ -4,12 +4,12 @@ SRCS = main.cpp RawMode.cpp Die.cpp Editor.cpp
 HEADERS = RawMode.h Die.h Editor.h
 
 steb: $(SRCS) $(HEADERS)
-	$(CXX) $(CXXFLAGS) $(SRCS) -o steb
+	$(CXX) $(CXXFLAGS) $(SRCS) -o se
 
-run: steb
-	./steb
+run: se
+	./se
 
 clean:
-	rm -f steb
+	rm -f se
 
 .PHONY: run clean

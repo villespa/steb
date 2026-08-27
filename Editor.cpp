@@ -427,11 +427,11 @@ void Editor::drawRows(std::string &buf) {
         buf += EMPTY_LINE;
       }
     } else {
-      int len = rows[filerow].chars.size() - coloff;
+      int len = static_cast<int>(rows[filerow].render.size()) - coloff;
       if (len < 0) len = 0;
       if (len > screencols) len = screencols;
       if (len > 0) {
-        buf.append(rows[filerow].chars, coloff, len);
+        buf.append(rows[filerow].render, coloff, len);
       }
     }
     buf += CLEAR_LINE;
