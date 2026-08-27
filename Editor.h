@@ -25,10 +25,15 @@ private:
     void updateRow(Row &row);
     int rowCxToRx(Row &row, int cx);
     void rowInsertChar(Row &row, int at, int c);
+    void rowDelChar(Row &row, int at);
+    void rowAppendString(Row &row, std::string s, size_t len);
+    void delRow(int at);
     void moveCursor(int key);
-    void appendRow(std::string s, int len);
+    void insertRow(int at, std::string s, int len);
     std::string rowsToString();
     void insertChar(int c);
+    void insertNewline();
+    void delChar();
     void drawRows(std::string &buf);
     void drawStatusBar(std::string &buf);
     void drawMessageBar(std::string &buf);
@@ -43,5 +48,5 @@ private:
     std::string filename;
     std::string statusmsg;
     time_t statusmsg_time;
-    
+    int dirty;
 };

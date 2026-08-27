@@ -19,6 +19,7 @@
 
 #define STEB_VERSION "0.0.1"
 #define TAB_STOP 2
+#define KILO_QUIT_TIMES 1
 
 #define CTRL_KEY(k)  ((k) & 0x1f)
 #define WRITE_SEQ(seq) write(STDOUT_FILENO, seq, sizeof(seq) - 1)
@@ -144,7 +145,7 @@ int Editor::rowCxToRx(Row &row, int cx) {
 void Editor::updateRow(Row &row) {
   row.render = "";
   int idx = 0;
-  for (int j = 0; j < (int)row.chars.size(); j++) {
+  for (int j = 0; j < static_cast<int>(row.chars.size()); j++) {
     if (row.chars[j] == '\t') {
       row.render += ' ';
       idx++;
@@ -159,25 +160,75 @@ void Editor::updateRow(Row &row) {
   }
 }
 
-void Editor::appendRow(std::string s, int len) {
-  rows.push_back(Row{s.substr(0, len), ""});
-  updateRow(rows.back());
+void Editor::insertRow(int at, std::string s, int len) {
+  if (at < 0 || at > (int)rows.size()) return;
+  rows.insert(rows.begin() + at, Row{s.substr(0, len), ""});
+  updateRow(rows[at]);
+  dirty++;
 }
 
 void Editor::rowInsertChar(Row &row, int at, int c) {
-  if (at < 0 || at > (int)row.chars.size()) at = (int)row.chars.size();
+  if (at < 0 || at > static_cast<int>(row.chars.size())) at = static_cast<int>(row.chars.size());
   row.chars.insert(row.chars.begin() + at, (char)c);
   updateRow(row);
+}
+
+void Editor::rowDelChar(Row &row, int at) {
+  if (at < 0 || at >= static_cast<int>(row.chars.size())) return;
+  row.chars.erase(row.chars.begin() + at);
+  updateRow(row);
+  dirty++;
+}
+
+void Editor::delChar() {
+  if (cy == static_cast<int>(rows.size())) return;
+  if (cx == 0 && cy == 0) return;
+  Row &row = rows[cy];
+  if (cx > 0) {
+    rowDelChar(row, cx - 1);
+    cx--;
+  } else {
+    cx = static_cast<int>(rows[cy-1].chars.size());
+    rowAppendString(rows[cy-1], row.chars, row.chars.size());
+    delRow(cy);
+    cy--;
+  }
+}
+
+void Editor::delRow(int at) {
+  if (at < 0 || at >= static_cast<int>(rows.size())) return;
+  rows.erase(rows.begin() + at);
+  dirty++;
+}
+
+void Editor::rowAppendString(Row &row, std::string s, size_t len) {
+  row.chars += s.substr(0, len);
+  updateRow(row);
+  dirty++;
 }
 
 /*** EDITOR OPERATIONS ***/
 
 void Editor::insertChar(int c) {
-  if (cy == (int)rows.size()) {
-    appendRow("", 0);
+  if (cy == static_cast<int>(rows.size())) {
+    insertRow((int)rows.size(), "", 0);
   }
   rowInsertChar(rows[cy], cx, c);
   cx++;
+  dirty++;
+}
+
+void Editor::insertNewline() {
+  if (cx == 0) {
+    insertRow(cy, "", 0);
+  } else {
+    std::string tail = rows[cy].chars.substr(cx);
+    insertRow(cy + 1, tail, static_cast<int>(tail.size()));
+    rows[cy].chars.resize(cx);
+    updateRow(rows[cy]);
+  }
+  cy++;
+  cx = 0;
 }
 
 /*** FILE I/O ***/
@@ -199,9 +250,10 @@ void Editor::openFile(std::string filename) {
   std::string line;
   while (std::getline(file, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
-    rows.push_back(Row{line, ""});
+    insertRow((int)rows.size(), line, (int)line.size());
   }
   file.close();
+  dirty = 0;
 }
 
 void Editor::save() {
@@ -212,7 +264,8 @@ void Editor::save() {
   if (file.is_open()) {
     file << buf;
     if (file) {
-      setStatusMessage("%d bytes written to disk", (int)buf.size());
+      dirty = 0;
+      setStatusMessage("%d bytes written to disk", static_cast<int>(buf.size()));
       return;
     }
   }
@@ -233,9 +286,9 @@ void Editor::moveCursor(int key) {
       }
       break;
     case ARROW_RIGHT:
-      if (cy < (int)rows.size() && cx < (int)rows[cy].chars.size()) {
+      if (cy < static_cast<int>(rows.size()) && cx < static_cast<int>(rows[cy].chars.size())) {
         cx++;
-      } else if (cy < (int)rows.size()) {
+      } else if (cy < static_cast<int>(rows.size())) {
         cy++;
         cx = 0;
       }
@@ -290,18 +343,29 @@ void Editor::moveCursor(int key) {
 }
 
 void Editor::processKeypress() {
+  static int quit_times = KILO_QUIT_TIMES;
+
   int c = readKey();
   switch (c) {
     case '\r':
-      // todo
+      insertNewline();
       break;
     case BACKSPACE:
     case CTRL_KEY('h'):
     case DEL_KEY:
-      /* TODO */
+      if (c == DEL_KEY) moveCursor(ARROW_RIGHT);
+      delChar();
       break;
 
     case CTRL_KEY('q'):
+
+      if (dirty && quit_times > 0) {
+        setStatusMessage("WARNING!!! File has unsaved changes. "
+          "Press Ctrl-Q %d more times to quit.", quit_times);
+        quit_times--;
+        return;
+      }
+
       WRITE_SEQ(CLEAR_SCREEN);
       WRITE_SEQ(CURSOR_HOME);
       RawMode::restore();
@@ -321,6 +385,7 @@ void Editor::processKeypress() {
       insertChar(c);
       break;
   }
+  quit_times = KILO_QUIT_TIMES;
 }
 
 /*** OUTPUT ***/
@@ -333,7 +398,7 @@ void Editor::scroll() {
 
   rowoff = cy - screenrows / 2;
   if (rowoff < 0) rowoff = 0;
-  int maxoff = (int)rows.size() - screenrows;
+  int maxoff = static_cast<int>(rows.size()) - screenrows;
   if (maxoff < 0) maxoff = 0;
   if (rowoff > maxoff) rowoff = maxoff;
 
@@ -345,7 +410,7 @@ void Editor::drawRows(std::string &buf) {
   int y;
   for (y = 0; y < screenrows; y++) {
     int filerow = y + rowoff;
-    if (filerow >= (int)rows.size()) {
+    if (filerow >= static_cast<int>(rows.size())) {
       if (rows.size() == 0 && y==screenrows / 3) {
         char welcome[80];
         int welcomelen = snprintf(welcome, sizeof(welcome),
@@ -378,10 +443,11 @@ void Editor::drawRows(std::string &buf) {
 void Editor::drawStatusBar(std::string &buf) {
   buf += "\x1b[7m";
   char status[80], rstatus[80];
-  int len = snprintf(status, sizeof(status), "%.20s - %d lines",
-      filename.empty() ? "[No Name]" : filename.c_str(), (int)rows.size());
+  int len = snprintf(status, sizeof(status), "%.20s - %d lines %s",
+      filename.empty() ? "[No Name]" : filename.c_str(), static_cast<int>(rows.size()),
+      dirty ? "(modified)" : "");
   int rlen = snprintf(rstatus, sizeof(rstatus), "%d/%d",
-      cy + 1, (int)rows.size());
+      cy + 1, static_cast<int>(rows.size()));
   if (len > screencols) len = screencols;
   buf.append(status, len);
   while (len<screencols) {
@@ -448,6 +514,7 @@ Editor::Editor() {
   filename = "";
   statusmsg = "\0";
   statusmsg_time = 0;
+  dirty = 0;
   if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
   screenrows -= 2;
 }
