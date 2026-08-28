@@ -403,7 +403,7 @@ void Editor::processKeypress() {
       break;
 
     case CTRL_KEY('q'):
-
+			WRITE_SEQ("\x1b]112\x07");
       if (dirty && quit_times > 0) {
         setStatusMessage("WARNING!!! File has unsaved changes. "
           "Press Ctrl-Q %d more times to quit.", quit_times);
@@ -586,6 +586,8 @@ Editor::Editor() {
   statusmsg = "\0";
   statusmsg_time = 0;
   dirty = 0;
-  if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
+	WRITE_SEQ("\x1b[6 q");
+ 	WRITE_SEQ("\x1b]12;orchid1\x07"); 
+	if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
   screenrows -= 2;
 }
