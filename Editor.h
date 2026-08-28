@@ -13,7 +13,7 @@ public:
     void save();
     void scroll();
     void setStatusMessage(const char *fmt, ...);
-
+		
 private:
     struct Row {
         std::string chars;
@@ -37,6 +37,8 @@ private:
     void drawRows(std::string &buf);
     void drawStatusBar(std::string &buf);
     void drawMessageBar(std::string &buf);
+		std::string prompt(const std::string &prompt);
+		void find();
 
     int screenrows;
     int screencols;

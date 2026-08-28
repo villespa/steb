@@ -257,6 +257,14 @@ void Editor::openFile(std::string filename) {
 }
 
 void Editor::save() {
+	if (filename.empty()) {
+		filename = prompt("Save as :%s (ESC to cancel)");
+		if (filename.empty()) { 
+			setStatusMessage("Save aborted");
+			return;
+		}	
+	}
+
   if (filename.empty()) return;
   std::string buf = rowsToString();
 
@@ -266,7 +274,7 @@ void Editor::save() {
     if (file) {
       dirty = 0;
       setStatusMessage("%d bytes written to disk", static_cast<int>(buf.size()));
-      return;
+	      return;
     }
   }
   std::string msg = std::system_category().message(errno);
@@ -274,6 +282,30 @@ void Editor::save() {
 }
 
 /*** INPUT ***/
+
+std::string Editor::prompt(const std::string &prompt) {
+	std::string buf;
+	
+	while (1) {
+		setStatusMessage(prompt.c_str(), buf.c_str());
+		refreshScreen();
+		int c = readKey();
+		
+		if (c==DEL_KEY || c==CTRL_KEY('h') || c==BACKSPACE) {
+			if (buf.size() != 0) buf.pop_back();
+		} else if (c == '\x1b') {
+			setStatusMessage("");
+			return "";
+		} else if (c == '\r') {
+			if (buf.size() != 0) {
+				setStatusMessage("");
+				return buf;
+			}
+		} else if (!iscntrl(c) && c < 128) {
+				buf += (char)c;
+		}
+	}
+}
 
 void Editor::moveCursor(int key) {
   switch (key) {
@@ -403,7 +435,8 @@ void Editor::scroll() {
   if (rowoff > maxoff) rowoff = maxoff;
 
   if (rx<coloff) coloff = rx;
-  if (rx >= coloff + screencols) coloff = rx - screencols + 1;
+  if (rx >= coloff + screencols - 5) coloff = rx - screencols - 5 + 1;
+	if (coloff < 0) coloff = 0;
 }
 
 void Editor::drawRows(std::string &buf) {
@@ -427,9 +460,13 @@ void Editor::drawRows(std::string &buf) {
         buf += EMPTY_LINE;
       }
     } else {
+			char lineNum[16];
+			snprintf(lineNum, sizeof(lineNum), "%4d ", filerow + 1);
+			buf += lineNum;
+			
       int len = static_cast<int>(rows[filerow].render.size()) - coloff;
       if (len < 0) len = 0;
-      if (len > screencols) len = screencols;
+      if (len > screencols - 5) len = screencols - 5;
       if (len > 0) {
         buf.append(rows[filerow].render, coloff, len);
       }
@@ -495,7 +532,7 @@ void Editor::refreshScreen() {
   char cursorPos[32];
   snprintf(cursorPos, sizeof(cursorPos), "\x1b[%d;%dH",
                                         cy - rowoff + 1,
-                                        rx - coloff + 1);
+                                        rx - coloff + 6);
   buf += cursorPos;
 
   buf += SHOW_CURSOR;
@@ -503,8 +540,25 @@ void Editor::refreshScreen() {
   write(STDOUT_FILENO, buf.data(), buf.size());
 }
 
-/*** INIT ***/
+/*** FIND ***/
+void Editor::find() {
+	std::string query = prompt("Search: %s");
+	if (query.empty()) return;
+	
+	int i;
+	for (i=0; i<static_cast<int>(rows.size()); i++) {
+		Row &row = rows[i];
+		size_t match = row.render.find(query);
+		if (match != std::string::npos) {
+			cy = i;
+			cx = static_cast<int>(match);
+			rowoff = static_cast<int>(rows.size());
+			break;
+		}
+	}
+}
 
+/*** INIT ***/
 Editor::Editor() {
   cx = 0;
   cy = 0;
