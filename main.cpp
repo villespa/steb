@@ -22,7 +22,8 @@ int main(int argc, char *argv[]) {
     editor.openFile(argv[1]);
   }
 
-  editor.setStatusMessage("HELP: Ctrl-S = save | Ctrl-Q = quit");
+  editor.setStatusMessage(
+					"HELP: Ctrl-s = save | Ctrl-q = quit | Ctrl-f = find");
   while (should_run == true) {
     editor.refreshScreen();
     editor.processKeypress();

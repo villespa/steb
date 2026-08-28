@@ -39,6 +39,7 @@ private:
     void drawMessageBar(std::string &buf);
 		std::string prompt(const std::string &prompt);
 		void find();
+		int rowRxToCx(Row row, int rx);
 
     int screenrows;
     int screencols;

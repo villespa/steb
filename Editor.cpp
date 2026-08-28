@@ -142,6 +142,19 @@ int Editor::rowCxToRx(Row &row, int cx) {
   return rx;
 }
 
+int Editor::rowRxToCx(Row row, int rx) {
+	int cur_rx = 0;
+	int cx;
+	for (cx=0; cx<static_cast<int>(row.chars.size()); cx++) {
+		if (row.chars[cx] == '\t') {
+			cur_rx += (TAB_STOP - 1) - (cur_rx % TAB_STOP);}
+		cur_rx++;
+	
+		if (cur_rx > rx) return cx;
+	}
+	return cx;
+}
+
 void Editor::updateRow(Row &row) {
   row.render = "";
   int idx = 0;
@@ -413,6 +426,9 @@ void Editor::processKeypress() {
     case CTRL_KEY('s'):
       save();
       break;
+		case CTRL_KEY('f'):
+			find();
+			break;
     default:
       insertChar(c);
       break;
@@ -541,6 +557,7 @@ void Editor::refreshScreen() {
 }
 
 /*** FIND ***/
+
 void Editor::find() {
 	std::string query = prompt("Search: %s");
 	if (query.empty()) return;
@@ -551,7 +568,7 @@ void Editor::find() {
 		size_t match = row.render.find(query);
 		if (match != std::string::npos) {
 			cy = i;
-			cx = static_cast<int>(match);
+			cx = rowRxToCx(row, static_cast<int>(match));
 			rowoff = static_cast<int>(rows.size());
 			break;
 		}
