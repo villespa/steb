@@ -2,6 +2,8 @@
 #include <ctime>
 #include <string>
 #include <vector>
+#include <functional>
+#include <cstdint>
 
 class Editor {
 public:
@@ -13,11 +15,20 @@ public:
     void save();
     void scroll();
     void setStatusMessage(const char *fmt, ...);
-		
+
+    struct EditorSyntax {
+			std::string filetype;
+			std::vector<std::string> filematch;
+			std::string singleline_comment_start;
+			int flags;
+    };
+		void selectSyntaxHighlight();
+			
 private:
     struct Row {
-        std::string chars;
-        std::string render;
+      std::string chars;
+      std::string render;
+			std::vector<std::uint8_t> hl;
     };
 
     int getWindowSize(int *rows, int *cols);
@@ -37,9 +48,14 @@ private:
     void drawRows(std::string &buf);
     void drawStatusBar(std::string &buf);
     void drawMessageBar(std::string &buf);
-		std::string prompt(const std::string &prompt);
-		void find();
-		int rowRxToCx(Row row, int rx);
+    std::string prompt(const std::string &message, std::function<void(const std::string&, int)> callback = nullptr);
+    void findCallback(const std::string &query, int key);
+    void find();
+    int rowRxToCx(Row row, int rx);
+ 		void updateSyntax(Row &row);
+		int syntaxToColor(uint8_t);
+    int is_separator(int c);
+
 
     int screenrows;
     int screencols;
@@ -52,4 +68,5 @@ private:
     std::string statusmsg;
     time_t statusmsg_time;
     int dirty;
+ 		const EditorSyntax *syntax = nullptr;
 };

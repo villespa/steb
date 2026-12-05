@@ -16,6 +16,9 @@
 #include <sys/ioctl.h>
 #include <sys/types.h>
 #include <system_error>
+#include <functional>
+#include <cstdint>
+#include <cstring>
 
 #define STEB_VERSION "0.0.1"
 #define TAB_STOP 2
@@ -23,7 +26,22 @@
 
 #define CTRL_KEY(k)  ((k) & 0x1f)
 #define WRITE_SEQ(seq) write(STDOUT_FILENO, seq, sizeof(seq) - 1)
+#define HL_HIGHLIGHT_NUMBERS (1<<0)
+#define HL_HIGHLIGHT_STRINGS (1<<1)
 
+/*** FILETYPES ***/
+std::vector<std::string> C_HL_extensions = { ".c", ".h", ".cpp" };
+Editor::EditorSyntax HLDB[] = {
+	{
+		"c",
+		C_HL_extensions,
+		"//",
+		HL_HIGHLIGHT_NUMBERS | HL_HIGHLIGHT_STRINGS
+	},
+};
+#define HLDB_ENTRIES (sizeof(HLDB) / sizeof(HLDB[0]))
+
+/*** DATA ***/
 enum Keys {
   BACKSPACE = 127,
   ARROW_LEFT = 1000,
@@ -35,6 +53,14 @@ enum Keys {
   HOME_KEY,
   END_KEY,
   DEL_KEY
+};
+
+enum highlight {
+	HL_NORMAL = 0,
+	HL_COMMENT,
+	HL_STRING,
+	HL_NUMBER,
+	HL_MATCH
 };
 
 
@@ -169,13 +195,18 @@ void Editor::updateRow(Row &row) {
     } else {
       row.render += row.chars[j];
       idx++;
-    }
-  }
+    } 
+	}
+	
+	row.hl.assign(row.render.size(), HL_NORMAL);
+	
+	updateSyntax(row);
+
 }
 
 void Editor::insertRow(int at, std::string s, int len) {
   if (at < 0 || at > (int)rows.size()) return;
-  rows.insert(rows.begin() + at, Row{s.substr(0, len), ""});
+  rows.insert(rows.begin() + at, Row{s.substr(0, len), "", {}});
   updateRow(rows[at]);
   dirty++;
 }
@@ -257,6 +288,8 @@ std::string Editor::rowsToString() {
 
 void Editor::openFile(std::string filename) {
   this->filename = filename;
+	
+	selectSyntaxHighlight();
 
   std::ifstream file(filename);
 
@@ -296,29 +329,50 @@ void Editor::save() {
 
 /*** INPUT ***/
 
-std::string Editor::prompt(const std::string &prompt) {
-	std::string buf;
-	
-	while (1) {
-		setStatusMessage(prompt.c_str(), buf.c_str());
-		refreshScreen();
-		int c = readKey();
-		
-		if (c==DEL_KEY || c==CTRL_KEY('h') || c==BACKSPACE) {
-			if (buf.size() != 0) buf.pop_back();
-		} else if (c == '\x1b') {
-			setStatusMessage("");
-			return "";
-		} else if (c == '\r') {
-			if (buf.size() != 0) {
-				setStatusMessage("");
-				return buf;
-			}
-		} else if (!iscntrl(c) && c < 128) {
-				buf += (char)c;
-		}
-	}
+std::string Editor::prompt(const std::string& message, std::function<void(const std::string&, int)> callback) {
+  std::string input;
+
+  while (true) {
+    setStatusMessage(message.c_str(), input.c_str());
+    refreshScreen();
+
+    const int key = readKey();
+
+    switch (key) {
+      case DEL_KEY:
+      case CTRL_KEY('h'):
+      case BACKSPACE:
+        if (!input.empty())
+          input.pop_back();
+        break;
+
+      case '\x1b':
+        setStatusMessage("");
+        if (callback) callback(input, key);
+        return {};
+
+      case '\r':
+        if (!input.empty()) {
+          setStatusMessage("");
+          if (callback) callback(input, key);
+          return input;
+        }
+        break;
+
+      default:
+        if (key >= 0 && key < 128 &&
+          !std::iscntrl(static_cast<unsigned char>(key))) {
+          input.push_back(static_cast<char>(key));
+        }
+        break;
+    }
+
+    if (callback)
+        callback(input, key);
+  }
 }
+
+
 
 void Editor::moveCursor(int key) {
   switch (key) {
@@ -344,7 +398,7 @@ void Editor::moveCursor(int key) {
       }
       break;
     case ARROW_DOWN:
-      if (cy < static_cast<int>(rows.size())) {
+      if (cy < static_cast<int>(rows.size() - 1)) {
         cy++;
       }
       break;
@@ -408,6 +462,7 @@ void Editor::processKeypress() {
         setStatusMessage("WARNING!!! File has unsaved changes. "
           "Press Ctrl-Q %d more times to quit.", quit_times);
         quit_times--;
+        WRITE_SEQ(CLEAR_SCREEN);
         return;
       }
 
@@ -483,9 +538,27 @@ void Editor::drawRows(std::string &buf) {
       int len = static_cast<int>(rows[filerow].render.size()) - coloff;
       if (len < 0) len = 0;
       if (len > screencols - 5) len = screencols - 5;
-      if (len > 0) {
-        buf.append(rows[filerow].render, coloff, len);
-      }
+
+			int current_color = -1;
+			int j;
+			for (j=0; j < len; j++) {
+        char cs = rows[filerow].render[coloff+j];
+        if (rows[filerow].hl[coloff+j] == HL_NORMAL) {
+					if (current_color != -1) {
+						buf += "\x1b[38;5;7m";
+						current_color = -1;
+					}
+					buf += cs;
+				} else {
+					int color = syntaxToColor(rows[filerow].hl[coloff+j]);
+					if (color != current_color) {
+						current_color = color;
+				 		buf += "\x1b[" + std::to_string(color) + "m";
+					}
+          buf += cs;
+				}
+			}
+			buf += "\x1b[38;5;7m";
     }
     buf += CLEAR_LINE;
     buf += "\r\n";
@@ -499,8 +572,8 @@ void Editor::drawStatusBar(std::string &buf) {
   int len = snprintf(status, sizeof(status), "%.20s - %d lines %s",
       filename.empty() ? "[No Name]" : filename.c_str(), static_cast<int>(rows.size()),
       dirty ? "(modified)" : "");
-  int rlen = snprintf(rstatus, sizeof(rstatus), "%d/%d",
-      cy + 1, static_cast<int>(rows.size()));
+  int rlen = snprintf(rstatus, sizeof(rstatus), "%s | %d/%d",
+      syntax==nullptr ? "no ft" : syntax->filetype.c_str(), cy + 1, static_cast<int>(rows.size()));
   if (len > screencols) len = screencols;
   buf.append(status, len);
   while (len<screencols) {
@@ -535,6 +608,8 @@ void Editor::drawMessageBar(std::string &buf) {
 }
 
 void Editor::refreshScreen() {
+  WRITE_SEQ("\x1b[48;2;30;30;30m");
+	WRITE_SEQ("\x1b[38;5;7m");
   scroll();
 
   std::string buf;
@@ -553,27 +628,179 @@ void Editor::refreshScreen() {
 
   buf += SHOW_CURSOR;
 
+	buf += "\x1b[48;2;30;30;30m";
+	buf += "\x1b[38;5;7";
+
   write(STDOUT_FILENO, buf.data(), buf.size());
 }
 
 /*** FIND ***/
+void Editor::findCallback(const std::string &query, int key) {
+	static int last_match = -1;
+	static int direction = 1;
+
+	static int saved_hl_line;
+	static std::vector<std::uint8_t> saved_hl = {};
+
+	if (!saved_hl.empty()) {
+		rows[saved_hl_line].hl = saved_hl;
+		saved_hl = {};
+	}
+		
+
+  if (key == '\r' || key == '\x1b') {
+		last_match = -1;
+		direction = 1;
+		return;
+	} else if (key == ARROW_RIGHT || key == ARROW_DOWN) {
+		direction = 1;
+	} else if (key == ARROW_LEFT || key == ARROW_UP) {
+		direction = -1;
+	} else {
+		last_match = -1;
+		direction = 1;
+	}
+
+	
+
+	if (last_match == -1) direction = 1;
+	int current = last_match;
+  for (int i = 0; i < static_cast<int>(rows.size()); i++) {
+  	current += direction;
+		if (current == -1) current = rows.size() - 1;
+		else if (current == static_cast<int>(rows.size())) current = 0;
+  
+		size_t match = rows[current].render.find(query);
+    if (match != std::string::npos) {			
+			last_match = current;	
+      cy = current;
+      cx = rowRxToCx(rows[current], static_cast<int>(match));
+   		
+			saved_hl_line = current;
+			saved_hl = rows[current].hl;
+
+			for (size_t j = 0; j < query.size(); j++) {
+  			rows[current].hl[match + j] = HL_MATCH;
+			}   
+			break;
+    }
+  }
+}
 
 void Editor::find() {
-	std::string query = prompt("Search: %s");
-	if (query.empty()) return;
+	int saved_cx = this->cx;
+	int saved_cy = this->cy;
+	int saved_coloff = this->coloff;
+	int saved_rowoff = this->rowoff;
+
+  std::string query = prompt("Search: %s (Use ESC/Arrows/Enter)",
+    [this](const std::string &q, int k) { findCallback(q, k); });
 	
-	int i;
-	for (i=0; i<static_cast<int>(rows.size()); i++) {
-		Row &row = rows[i];
-		size_t match = row.render.find(query);
-		if (match != std::string::npos) {
-			cy = i;
-			cx = rowRxToCx(row, static_cast<int>(match));
-			rowoff = static_cast<int>(rows.size());
-			break;
-		}
+	if (query.empty()) {
+		this->cx = saved_cx;
+    this->cy = saved_cy;
+    this->coloff = saved_coloff;
+    this->rowoff = saved_rowoff;
 	}
 }
+
+/*** SYNTAX HIGHLIGTING ***/
+void Editor::updateSyntax(Row &row) {
+	long unsigned int i = 0;
+	int prev_sep = 0;
+	int in_string = 0;
+
+	row.hl.assign(row.hl.size(), HL_NORMAL);
+
+	if (syntax == nullptr) return;
+
+	std::string scs = syntax->singleline_comment_start;
+
+	while (i<row.render.size()) {
+		char c = row.render[i];
+		unsigned char prev_hl = (i>0) ? row.hl[i-1] : static_cast<uint8_t>(HL_NORMAL);
+
+		const std::string &scs = syntax->singleline_comment_start;
+
+		if (!scs.empty() && !in_string) {
+  		if (row.render.compare(i, scs.size(), scs) == 0) {
+    		std::fill(row.hl.begin() + i, row.hl.end(), HL_COMMENT);
+    		break;
+  		}
+		}
+
+		if (syntax->flags & HL_HIGHLIGHT_STRINGS) {
+			if (in_string) {
+				row.hl[i] = HL_STRING;
+				
+				if (c == '\\' && i+1 < row.hl.size()) {
+					row.hl[i+1] = HL_STRING;
+					i+=2;
+					continue;
+				}	
+
+				if (c == in_string) in_string = 0;
+				i++;
+				prev_sep = 1;
+				continue;
+			} else {
+				if (c == '"' || c == '\'') {
+					in_string = c;
+					row.hl[i] = HL_STRING;
+					i++;
+					continue;
+				}
+			}
+		}
+
+		if (syntax->flags & HL_HIGHLIGHT_NUMBERS) {
+			if ((std::isdigit(static_cast<unsigned char>(c)) &&
+    	(prev_sep || prev_hl == HL_NUMBER)) ||
+    	(c == '.' && prev_hl == HL_NUMBER)) {
+				row.hl[i] = HL_NUMBER;
+				i++;
+				prev_sep = 0;
+				continue;
+			}
+		}
+		prev_sep = is_separator(c);
+		i++;
+	}
+}
+
+int Editor::syntaxToColor(uint8_t hl) {
+	switch(hl) {
+		case HL_COMMENT: return 36;
+		case HL_STRING: return 35;
+		case HL_NUMBER: return 31;
+		case HL_MATCH: return 34;
+		default: return 37;
+	}
+}
+
+void Editor::selectSyntaxHighlight() {
+  syntax = nullptr;
+  if (filename.empty()) return;
+
+  size_t dot = filename.rfind('.');
+  if (dot == std::string::npos) return;
+  std::string ext = filename.substr(dot);
+
+  for (const EditorSyntax &s : HLDB) {
+    for (const std::string &m : s.filematch) {
+      if (m == ext) {
+        syntax = &s;
+    		for (Row &r : rows) updateRow(r);    
+				return;
+      }
+    }
+  }
+}
+
+int Editor::is_separator(int c) {
+	return isspace(c) || c == '\0' ||  std::strchr("\"\',.()+-/*=~%<>[];", c) != nullptr;
+}
+
 
 /*** INIT ***/
 Editor::Editor() {
@@ -587,7 +814,9 @@ Editor::Editor() {
   statusmsg_time = 0;
   dirty = 0;
 	WRITE_SEQ("\x1b[6 q");
- 	WRITE_SEQ("\x1b]12;orchid1\x07"); 
+ 	WRITE_SEQ("\x1b]12;white\x07"); 
+	WRITE_SEQ("\x1b[38;5;7m");
+	syntax = {};
 	if (getWindowSize(&screenrows, &screencols) == -1) die("getWindowSize");
   screenrows -= 2;
 }
