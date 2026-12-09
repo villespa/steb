@@ -31,11 +31,18 @@
 
 /*** FILETYPES ***/
 std::vector<std::string> C_HL_extensions = { ".c", ".h", ".cpp" };
+std::vector<std::string> C_HL_keywords = {
+  "switch", "if", "while", "for", "break", "continue", "return", "else",
+  "struct", "union", "typedef", "static", "enum", "class", "case",
+  "int|", "long|", "double|", "float|", "char|", "unsigned|", "signed|",
+  "void|"
+};
 Editor::EditorSyntax HLDB[] = {
 	{
 		"c",
 		C_HL_extensions,
-		"//",
+		C_HL_keywords,
+		"//", "/*", "*/",
 		HL_HIGHLIGHT_NUMBERS | HL_HIGHLIGHT_STRINGS
 	},
 };
@@ -58,6 +65,9 @@ enum Keys {
 enum highlight {
 	HL_NORMAL = 0,
 	HL_COMMENT,
+	HL_MLCOMMENT,
+	HL_KEYWORD1,
+	HL_KEYWORD2,
 	HL_STRING,
 	HL_NUMBER,
 	HL_MATCH
@@ -206,7 +216,9 @@ void Editor::updateRow(Row &row) {
 
 void Editor::insertRow(int at, std::string s, int len) {
   if (at < 0 || at > (int)rows.size()) return;
-  rows.insert(rows.begin() + at, Row{s.substr(0, len), "", {}});
+	for (int j = at + 1; j < static_cast<int>(rows.size()); j++) rows[j].idx++;  
+
+	rows.insert(rows.begin() + at, Row{at, s.substr(0, len), "", {}, 0});
   updateRow(rows[at]);
   dirty++;
 }
@@ -463,7 +475,8 @@ void Editor::processKeypress() {
           "Press Ctrl-Q %d more times to quit.", quit_times);
         quit_times--;
         WRITE_SEQ(CLEAR_SCREEN);
-        return;
+    		WRITE_SEQ("\x1b[m");    
+				return;
       }
 
       WRITE_SEQ(CLEAR_SCREEN);
@@ -543,7 +556,16 @@ void Editor::drawRows(std::string &buf) {
 			int j;
 			for (j=0; j < len; j++) {
         char cs = rows[filerow].render[coloff+j];
-        if (rows[filerow].hl[coloff+j] == HL_NORMAL) {
+    		if (iscntrl(cs)) {
+					char sym = (cs <= 26) ? '@' + cs : '?';
+					buf += "\x1b[7m";
+					buf += sym;
+					buf += "\x1b[m";
+					buf += "\x1b[48;2;30;30;30m";
+					if (current_color != -1) {
+						buf += "\x1b[" + std::to_string(current_color) + "m";
+					}
+				} else if (rows[filerow].hl[coloff+j] == HL_NORMAL) {
 					if (current_color != -1) {
 						buf += "\x1b[38;5;7m";
 						current_color = -1;
@@ -709,12 +731,17 @@ void Editor::updateSyntax(Row &row) {
 	long unsigned int i = 0;
 	int prev_sep = 0;
 	int in_string = 0;
+	int in_comment = (row.idx > 0 && rows[row.idx - 1].hl_open_comment);
 
 	row.hl.assign(row.hl.size(), HL_NORMAL);
 
 	if (syntax == nullptr) return;
 
+	std::vector<std::string> keywords = syntax->keywords;
+
 	std::string scs = syntax->singleline_comment_start;
+	std::string mcs = syntax->multiline_comment_start;
+	std::string mce = syntax->multiline_comment_end;
 
 	while (i<row.render.size()) {
 		char c = row.render[i];
@@ -722,11 +749,32 @@ void Editor::updateSyntax(Row &row) {
 
 		const std::string &scs = syntax->singleline_comment_start;
 
-		if (!scs.empty() && !in_string) {
+		if (!scs.empty() && !in_string && !in_comment) {
   		if (row.render.compare(i, scs.size(), scs) == 0) {
     		std::fill(row.hl.begin() + i, row.hl.end(), HL_COMMENT);
     		break;
   		}
+		}
+
+		if (!mcs.empty() && !mce.empty() && !in_string) {
+			if (in_comment) {
+				row.hl[i] = HL_MLCOMMENT;
+				if (row.render.compare(i, mce.size(), mce) == 0) {
+					std::fill(row.hl.begin() + i, row.hl.begin() + i + mce.size(), HL_MLCOMMENT);
+  				i += mce.size();
+  				in_comment = false;
+  				prev_sep = 1;
+  				continue;
+				} else {
+					i++;
+					continue;
+				}
+			} else if (!row.render.compare(i, mcs.size(), mcs)) {
+				std::fill(row.hl.begin() + i, row.hl.begin() + i + mcs.size(), HL_MLCOMMENT);
+				i += mcs.size();
+				in_comment = 1;
+				continue;
+			}
 		}
 
 		if (syntax->flags & HL_HIGHLIGHT_STRINGS) {
@@ -763,14 +811,42 @@ void Editor::updateSyntax(Row &row) {
 				continue;
 			}
 		}
+
+		if (prev_sep) {
+      long unsigned int j;
+      for (j = 0; j<keywords.size(); j++) {
+        int klen = keywords[j].length();
+        int kw2 = keywords[j][klen - 1] == '|';
+        if (kw2) klen--;
+        if (!strncmp(row.render.c_str()+i, keywords[j].c_str(), klen) &&
+            is_separator(row.render[i + klen])) {
+          memset(row.hl.data() + i, kw2 ? HL_KEYWORD2 : HL_KEYWORD1, klen);
+          i += klen;
+          break;
+        }
+      }
+      if (j < keywords.size()) {
+        prev_sep = 0;
+        continue;
+      }
+    }
+
 		prev_sep = is_separator(c);
 		i++;
 	}
+	int changed = (row.hl_open_comment != in_comment);
+	row.hl_open_comment = in_comment;
+	if (changed && row.idx+1< static_cast<int>(rows.size())) 
+		updateSyntax(rows[row.idx+1]);
+
 }
 
 int Editor::syntaxToColor(uint8_t hl) {
 	switch(hl) {
 		case HL_COMMENT: return 36;
+		case HL_MLCOMMENT: return 36;
+		case HL_KEYWORD1: return 33;
+		case HL_KEYWORD2: return 32;
 		case HL_STRING: return 35;
 		case HL_NUMBER: return 31;
 		case HL_MATCH: return 34;

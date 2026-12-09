@@ -19,16 +19,21 @@ public:
     struct EditorSyntax {
 			std::string filetype;
 			std::vector<std::string> filematch;
+			std::vector<std::string> keywords;
 			std::string singleline_comment_start;
+			std::string multiline_comment_start;
+			std::string multiline_comment_end;
 			int flags;
     };
 		void selectSyntaxHighlight();
 			
 private:
     struct Row {
+			int idx;
       std::string chars;
       std::string render;
 			std::vector<std::uint8_t> hl;
+			int hl_open_comment;
     };
 
     int getWindowSize(int *rows, int *cols);
